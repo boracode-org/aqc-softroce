@@ -1,0 +1,11 @@
+kext/build/
+dext/build/
+docs/hw_atl2_ref/
+logs/
+video/
+__pycache__/
+*.pyc
+*.bin
+*.dylib
+*.so
+.DS_Store
