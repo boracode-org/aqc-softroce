@@ -142,7 +142,7 @@ def run_odin_prefill(args: argparse.Namespace) -> None:
         peer = IbvRocePeer(args.lib, args.ib_dev, gid_idx=args.gid_idx, mtu=1024)
         print("PEER_INFO " + json.dumps(peer.info), flush=True)
         line = input().strip()
-        _, qpn_s, psn_s, gid_s = line.split()
+        qpn_s, psn_s, gid_s = line.split()[-3:]
         peer.connect(int(qpn_s, 16), int(psn_s, 16), gid_s)
         print("PEER_ARMED", flush=True)
     else:
