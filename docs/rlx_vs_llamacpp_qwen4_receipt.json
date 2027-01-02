@@ -1,0 +1,241 @@
+{
+  "provenance": {
+    "mac_host": "10.0.0.150",
+    "gpu_host": "10.0.0.31",
+    "model": "Qwen4-35B-A3B-UD-IQ4_XS (30 GiB) + dflash2 (754 MiB)",
+    "cap": 4096,
+    "max_tokens": 64,
+    "llama_cpp_version": "version: 1.1.0-dev (build 12898, commit a3f7cb2b9)\nbuilt with AppleClang 21.0.0.21000101 for Darwin arm64",
+    "mac_rlx_bin": "/Volumes/Terminal/zeus-qwen4-speed/src/rlx-aqc-wt/target/release/rlx-openai",
+    "mac_rlx_info": "-rwxr-xr-x  1 reckon  staff    34M Dec 31 12:05 /Volumes/Terminal/zeus-qwen4-speed/src/rlx-aqc-wt/target/release/rlx-openai\n23f365a4cf1f29c1",
+    "gpu_rlx_bin": "/mnt/nvme/horde/cache/rlx-aqc-wt/target-gfx1201/release/rlx-openai",
+    "gpu_rlx_info": "-rwxr-xr-x 2 horde-admin horde-admin 39M Dec 31 09:06 /mnt/nvme/horde/cache/rlx-aqc-wt/target-gfx1201/release/rlx-openai\n88d2ec9be7d72a7a",
+    "mac_hw": "Apple M2 Ultra\n206158430208"
+  },
+  "prompt_lens": [
+    1024,
+    1536,
+    3072
+  ],
+  "iters": 3,
+  "runs": {
+    "llama": {
+      "error": "remote process exited early rc=1 waiting for http://10.0.0.150:18411/health"
+    },
+    "rlx_ar": {
+      "engine": "RLX (rlx-openai Metal ar)",
+      "results": {
+        "1024": {
+          "runs": 3,
+          "prompt_tokens": 834,
+          "completion_tokens": 64,
+          "ttft_ms_median": 3731.43,
+          "ttft_ms_all": [
+            3731.43,
+            3755.05,
+            3728.14
+          ],
+          "total_ms_median": 5546.65,
+          "prompt_tok_s_median": 223.51,
+          "decode_tok_s_median": 34.79,
+          "decode_tok_s_all": [
+            34.79,
+            34.79,
+            34.64
+          ],
+          "text_sha256": "5b4c2a316e1cdb79",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is highly repetitive \u2014 I could note that, but the question just asks for the list. I'll give the list, maybe briefly no"
+        },
+        "1536": {
+          "runs": 3,
+          "prompt_tokens": 1214,
+          "completion_tokens": 64,
+          "ttft_ms_median": 5353.92,
+          "ttft_ms_all": [
+            5353.92,
+            5351.82,
+            5354.38
+          ],
+          "total_ms_median": 7207.09,
+          "prompt_tok_s_median": 226.75,
+          "decode_tok_s_median": 34.0,
+          "decode_tok_s_all": [
+            33.97,
+            34.15,
+            34.0
+          ],
+          "text_sha256": "5d5470f850898bd2",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is highly repetitive \u2014 I could note that, but the question just asks for the list. I'll give the numbered list, maybe a"
+        },
+        "3072": {
+          "runs": 3,
+          "prompt_tokens": 2357,
+          "completion_tokens": 64,
+          "ttft_ms_median": 10361.81,
+          "ttft_ms_all": [
+            10217.67,
+            10361.81,
+            10441.68
+          ],
+          "total_ms_median": 12402.43,
+          "prompt_tok_s_median": 227.47,
+          "decode_tok_s_median": 32.12,
+          "decode_tok_s_all": [
+            32.19,
+            30.87,
+            32.12
+          ],
+          "text_sha256": "aa21656586b929c3",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is truncated/repetitive; I should just answer based on the content.\n\n1. Prefill nodes: process long context prompts in "
+        }
+      }
+    },
+    "rlx_dflash": {
+      "engine": "RLX (rlx-openai Metal dflash2)",
+      "results": {
+        "1024": {
+          "runs": 3,
+          "prompt_tokens": 834,
+          "completion_tokens": 64,
+          "ttft_ms_median": 3796.46,
+          "ttft_ms_all": [
+            3796.46,
+            3799.61,
+            3795.52
+          ],
+          "total_ms_median": 5343.87,
+          "prompt_tok_s_median": 219.68,
+          "decode_tok_s_median": 40.69,
+          "decode_tok_s_all": [
+            40.72,
+            40.66,
+            40.69
+          ],
+          "text_sha256": "5b4c2a316e1cdb79",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is highly repetitive \u2014 I could note that, but the question just asks for the list. I'll give the list, maybe briefly no"
+        },
+        "1536": {
+          "runs": 3,
+          "prompt_tokens": 1214,
+          "completion_tokens": 64,
+          "ttft_ms_median": 5296.69,
+          "ttft_ms_all": [
+            5296.69,
+            5288.61,
+            5298.28
+          ],
+          "total_ms_median": 6939.96,
+          "prompt_tok_s_median": 229.2,
+          "decode_tok_s_median": 38.34,
+          "decode_tok_s_all": [
+            38.34,
+            38.34,
+            38.37
+          ],
+          "text_sha256": "5d5470f850898bd2",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is highly repetitive \u2014 I could note that, but the question just asks for the list. I'll give the numbered list, maybe a"
+        },
+        "3072": {
+          "runs": 3,
+          "prompt_tokens": 2357,
+          "completion_tokens": 64,
+          "ttft_ms_median": 10221.19,
+          "ttft_ms_all": [
+            10214.9,
+            10232.12,
+            10221.19
+          ],
+          "total_ms_median": 11792.5,
+          "prompt_tok_s_median": 230.6,
+          "decode_tok_s_median": 40.11,
+          "decode_tok_s_all": [
+            40.11,
+            40.12,
+            40.09
+          ],
+          "text_sha256": "aa21656586b929c3",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is truncated/repetitive; I should just answer based on the content.\n\n1. Prefill nodes: process long context prompts in "
+        }
+      }
+    },
+    "pd_aqc": {
+      "error": "remote process exited early rc=255 waiting for http://10.0.0.150:18414/health"
+    },
+    "pd_tcp": {
+      "error": "POST http://10.0.0.31:18422/v1/internal/session/push HTTP 502: {\"error\":\"rlxsnap2 pipelined push failed: export_session_wire_without_taps_into failed: no active or parked session snapshot available to export\"}"
+    },
+    "remote_dflash": {
+      "engine": "RLX Remote DFlash2 (aqc-softroce)",
+      "en0_ping": {
+        "loss_pct": 0.0,
+        "rtt_avg_ms": 3.627
+      },
+      "worker_log_tail": "[rlx-openai] opening standalone qwen4exp DFlash2 drafter /mnt/nvme/models/qwen4-35b-a3b/dflash2 (target_weights=/mnt/nvme/models/qwen4-35b-a3b/gguf/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf, device=Rocm, cap=4096, host_embed=false)\n[rlx-core] merging 2 GGUF split parts from \"/mnt/nvme/models/qwen4-35b-a3b/gguf/UD-IQ4_XS\"\nrlx-rocm: MIOpen has no kernel database, so its convolutions would run on a generic fallback slower than this backend's own kernels \u2014 using those instead. Install AMD's MIOpen rather than a `+dfsg` repack to change that, or set RLX_ROCM_MIOPEN_FORCE=1 to use it regardless.\n[rlx-core] merging 2 GGUF split parts from \"/mnt/nvme/models/qwen4-35b-a3b/gguf/UD-IQ4_XS\"\n[rlx-dflash-worker] listening on 0.0.0.0:18423 (devices=[\"roceo1\"], max_sessions=None)\n[rlx-dflash-worker] session from Some(10.0.0.200:55909) ended with error: reading tagged RDMA magic: failed to fill whole buffer",
+      "results": {
+        "1024": {
+          "runs": 3,
+          "prompt_tokens": 834,
+          "completion_tokens": 64,
+          "ttft_ms_median": 3811.89,
+          "ttft_ms_all": [
+            3809.58,
+            3811.89,
+            3816.04
+          ],
+          "total_ms_median": 4936.58,
+          "prompt_tok_s_median": 218.79,
+          "decode_tok_s_median": 56.02,
+          "decode_tok_s_all": [
+            56.04,
+            56.02,
+            55.98
+          ],
+          "text_sha256": "5b4c2a316e1cdb79",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is highly repetitive \u2014 I could note that, but the question just asks for the list. I'll give the list, maybe briefly no"
+        },
+        "1536": {
+          "runs": 3,
+          "prompt_tokens": 1214,
+          "completion_tokens": 64,
+          "ttft_ms_median": 5324.42,
+          "ttft_ms_all": [
+            5347.23,
+            5314.63,
+            5324.42
+          ],
+          "total_ms_median": 6465.76,
+          "prompt_tok_s_median": 228.01,
+          "decode_tok_s_median": 55.12,
+          "decode_tok_s_all": [
+            55.12,
+            55.12,
+            55.2
+          ],
+          "text_sha256": "5d5470f850898bd2",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is highly repetitive \u2014 I could note that, but the question just asks for the list. I'll give the numbered list, maybe a"
+        },
+        "3072": {
+          "runs": 3,
+          "prompt_tokens": 2357,
+          "completion_tokens": 64,
+          "ttft_ms_median": 10304.06,
+          "ttft_ms_all": [
+            10327.66,
+            10300.07,
+            10304.06
+          ],
+          "total_ms_median": 11479.72,
+          "prompt_tok_s_median": 228.74,
+          "decode_tok_s_median": 53.49,
+          "decode_tok_s_all": [
+            53.49,
+            53.48,
+            53.59
+          ],
+          "text_sha256": "aa21656586b929c3",
+          "sample_text": "The text is repetitive. The question asks for three main roles based only on the text. Answer concisely.\n\nNote: the text is truncated/repetitive; I should just answer based on the content.\n\n1. Prefill nodes: process long context prompts in "
+        }
+      }
+    }
+  }
+}

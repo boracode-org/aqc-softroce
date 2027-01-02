@@ -2,6 +2,7 @@ kext/build/
 dext/build/
 docs/hw_atl2_ref/
 logs/
+scratch/
 video/
 __pycache__/
 *.pyc

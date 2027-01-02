@@ -499,10 +499,9 @@ int aqc_roce_write(aqc_roce_ctx_t *d, uint64_t remote_off, const void *buf, uint
     const uint32_t mtu = d->mtu;
     uint32_t total_pkts = (len == 0) ? 1u : ((len + mtu - 1u) / mtu);
 
-    // Fast path for single-packet write (<= mtu)
+    // Fast path for single-packet write (<= mtu) with bounded PSN/RNR NAK retry
     if (total_pkts == 1u) {
         uint32_t cur_psn = d->tx_psn;
-        d->tx_psn = (d->tx_psn + 1u) & 0xFFFFFFu;
         uint32_t slot = d->tx_tail;
         uint8_t *frame = d->tx_bufs + (size_t)slot * AQC_BUF_SZ;
         size_t ulen = roce_build_rc_write_only_v6(
@@ -512,43 +511,73 @@ int aqc_roce_write(aqc_roce_ctx_t *d, uint64_t remote_off, const void *buf, uint
             src, len, 1
         );
         size_t flen = wrap_l2_ipv6_udp(frame, d, ROCE_V2_UDP_PORT, ROCE_V2_UDP_PORT, ulen);
-        uint64_t t0 = now_ns(d);
-        uint64_t next_poke = d->keep_l0_ns ? (t0 + d->keep_l0_ns) : UINT64_MAX;
-        int poked = 0;
-        aqc_tx_submit_one(d, slot, (uint32_t)flen);
-        for (;;) {
-            if (d->keep_l0_ns && !poked && now_ns(d) >= next_poke) {
-                aqc_w32(d, 0x5A40u + d->q * 4u, 0u);
-                poked = 1;
-            }
-            size_t rlen = 0;
-            const uint8_t *rp = aqc_rx_poll_roce(d, &rlen);
-            if (rp) {
-                const roce_bth_t *rbth = (const roce_bth_t *)rp;
-                uint32_t rpsn = roce_get_be24(rbth->psn);
-                uint32_t rqpn = roce_get_be24(rbth->dst_qpn);
-                int ok = (rbth->opcode == IB_OP_RC_ACKNOWLEDGE && rqpn == d->local_qpn && rpsn == cur_psn);
-                uint8_t syn = ((const roce_aeth_t *)(rp + 12))->syndrome;
-                aqc_rx_recycle(d);
-                if (ok) {
-                    if ((syn & 0x60u) != 0) return AQC_ERR_PROTO;
-                    return 0;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            uint64_t t0 = now_ns(d);
+            uint64_t next_poke = d->keep_l0_ns ? (t0 + d->keep_l0_ns) : UINT64_MAX;
+            int poked = 0;
+            int retry = 0;
+            slot = d->tx_tail;
+            uint8_t *txf = d->tx_bufs + (size_t)slot * AQC_BUF_SZ;
+            if (txf != frame) memcpy(txf, frame, flen);
+            aqc_tx_submit_one(d, slot, (uint32_t)flen);
+            for (;;) {
+                if (d->keep_l0_ns && !poked && now_ns(d) >= next_poke) {
+                    aqc_w32(d, 0x5A40u + d->q * 4u, 0u);
+                    poked = 1;
                 }
-            } else if (now_ns(d) - t0 > 1000000000ULL) {
-                return AQC_ERR_TIMEOUT;
+                size_t rlen = 0;
+                const uint8_t *rp = aqc_rx_poll_roce(d, &rlen);
+                if (rp) {
+                    const roce_bth_t *rbth = (const roce_bth_t *)rp;
+                    uint32_t rpsn = roce_get_be24(rbth->psn);
+                    uint32_t rqpn = roce_get_be24(rbth->dst_qpn);
+                    int is_ack = (rbth->opcode == IB_OP_RC_ACKNOWLEDGE && rqpn == d->local_qpn);
+                    uint8_t syn = ((const roce_aeth_t *)(rp + 12))->syndrome;
+                    aqc_rx_recycle(d);
+                    if (is_ack) {
+                        uint8_t syn_type = (syn >> 5) & 3u;
+                        if (rpsn == cur_psn && syn_type == 0u) {
+                            d->tx_psn = (cur_psn + 1u) & 0xFFFFFFu;
+                            return 0;
+                        }
+                        if (syn == 0x60u || syn_type == 1u) {
+                            if (rpsn == ((cur_psn + 1u) & 0xFFFFFFu)) {
+                                d->tx_psn = (cur_psn + 1u) & 0xFFFFFFu;
+                                return 0;
+                            }
+                            retry = 1;
+                            break;
+                        }
+                        fprintf(stderr, "libaqc_roce: write(1pkt) fatal NAK syn=0x%02x rpsn=0x%x cur_psn=0x%x\n",
+                                syn, rpsn, cur_psn);
+                        return AQC_ERR_PROTO;
+                    }
+                } else if (now_ns(d) - t0 > 5000000ULL) {
+                    retry = 1;
+                    break;
+                }
             }
+            if (!retry) break;
         }
+        fprintf(stderr, "libaqc_roce: write(1pkt) timeout after retries cur_psn=0x%x\n", cur_psn);
+        return AQC_ERR_TIMEOUT;
     }
 
-    // Multi-packet pipelined sliding-window RDMA_WRITE_ONLY (win=128, ack_stride=32)
-    const uint32_t win = 128u;
-    const uint32_t ack_stride = 32u;
+    // Multi-packet pipelined sliding-window RDMA_WRITE_ONLY with Go-Back-N PSN/RNR NAK recovery + gentle AIMD.
+    const uint32_t max_win = 96u;
+    uint32_t win = max_win;
+    const uint32_t ack_stride = 24u;
+    const uint32_t base_psn = d->tx_psn;
     uint32_t sent = 0, acked = 0, in_flight = 0;
-    uint32_t last_ack_psn = (d->tx_psn - 1u) & 0xFFFFFFu;
+    uint32_t last_ack_psn = (base_psn - 1u) & 0xFFFFFFu;
+    uint32_t nak_retries = 0;
+    uint32_t clean_acks = 0;
+    uint32_t last_nak_psn = 0xFFFFFFFFu;
+    uint64_t last_nak_ns = 0;
     uint64_t last_progress = now_ns(d);
 
     while (acked < total_pkts) {
-        uint32_t can = win - in_flight;
+        uint32_t can = (in_flight < win) ? (win - in_flight) : 0u;
         uint32_t rem = total_pkts - sent;
         if (can > rem) can = rem;
         if (can > 32u) can = 32u;
@@ -558,8 +587,7 @@ int aqc_roce_write(aqc_roce_ctx_t *d, uint64_t remote_off, const void *buf, uint
                 uint32_t pkt_idx = sent + k;
                 uint32_t off = pkt_idx * mtu;
                 uint32_t chunk = (len - off > mtu) ? mtu : (len - off);
-                uint32_t cur_psn = d->tx_psn;
-                d->tx_psn = (d->tx_psn + 1u) & 0xFFFFFFu;
+                uint32_t cur_psn = (base_psn + pkt_idx) & 0xFFFFFFu;
                 int ack = (((pkt_idx + 1u) % ack_stride) == 0) || (pkt_idx + 1u == total_pkts);
                 uint32_t slot = d->tx_tail;
                 uint8_t *frame = d->tx_bufs + (size_t)slot * AQC_BUF_SZ;
@@ -593,18 +621,67 @@ int aqc_roce_write(aqc_roce_ctx_t *d, uint64_t remote_off, const void *buf, uint
             uint8_t syn = ((const roce_aeth_t *)(rp + 12))->syndrome;
             aqc_rx_recycle(d);
             if (is_ack) {
-                if ((syn & 0x60u) != 0) return AQC_ERR_PROTO;
-                uint32_t adv = (rpsn - last_ack_psn) & 0xFFFFFFu;
-                if (adv > 0 && adv <= in_flight) {
-                    acked += adv;
-                    in_flight -= adv;
-                    last_ack_psn = rpsn;
-                    last_progress = now_ns(d);
+                uint8_t syn_type = (syn >> 5) & 3u;
+                if (syn_type == 0u) {
+                    uint32_t adv = (rpsn - last_ack_psn) & 0xFFFFFFu;
+                    if (adv > 0 && adv <= in_flight) {
+                        acked += adv;
+                        in_flight -= adv;
+                        last_ack_psn = rpsn;
+                        last_progress = now_ns(d);
+                        clean_acks++;
+                        if ((clean_acks & 3u) == 0u && win < max_win) {
+                            win = (win + 2u > max_win) ? max_win : (win + 2u);
+                        }
+                    }
+                } else if (syn == 0x60u || syn_type == 1u) {
+                    uint64_t cur = now_ns(d);
+                    if (rpsn == last_nak_psn && (cur - last_nak_ns) < 50000ULL) {
+                        continue;
+                    }
+                    uint32_t exp_idx = (rpsn - base_psn) & 0xFFFFFFu;
+                    if (exp_idx <= sent && exp_idx < total_pkts && nak_retries < 256u) {
+                        if (exp_idx > acked) acked = exp_idx;
+                        sent = exp_idx;
+                        in_flight = 0;
+                        clean_acks = 0;
+                        last_ack_psn = (base_psn + exp_idx - 1u) & 0xFFFFFFu;
+                        uint32_t next_win = (win * 3u) / 4u;
+                        win = (next_win < 16u) ? 16u : next_win;
+                        nak_retries++;
+                        last_nak_psn = rpsn;
+                        last_nak_ns = cur;
+                        last_progress = cur;
+                        break;
+                    }
+                    fprintf(stderr, "libaqc_roce: write NAK abort syn=0x%02x rpsn=0x%x base=0x%x exp_idx=%u sent=%u acked=%u total=%u retries=%u\n",
+                            syn, rpsn, base_psn, exp_idx, sent, acked, total_pkts, nak_retries);
+                    return AQC_ERR_PROTO;
+                } else {
+                    fprintf(stderr, "libaqc_roce: write fatal NAK syn=0x%02x rpsn=0x%x base=0x%x sent=%u acked=%u total=%u\n",
+                            syn, rpsn, base_psn, sent, acked, total_pkts);
+                    return AQC_ERR_PROTO;
                 }
             }
         }
-        if (now_ns(d) - last_progress > 2000000000ULL) return AQC_ERR_TIMEOUT;
+        if (in_flight > 0 && now_ns(d) - last_progress > 5000000ULL) {
+            if (nak_retries < 256u) {
+                sent = acked;
+                in_flight = 0;
+                uint32_t next_win = (win * 3u) / 4u;
+                win = (next_win < 16u) ? 16u : next_win;
+                nak_retries++;
+                last_progress = now_ns(d);
+            } else {
+                fprintf(stderr, "libaqc_roce: write stalled acked=%u/%u sent=%u retries=%u\n",
+                        acked, total_pkts, sent, nak_retries);
+                return AQC_ERR_TIMEOUT;
+            }
+        } else if (now_ns(d) - last_progress > 2000000000ULL) {
+            return AQC_ERR_TIMEOUT;
+        }
     }
+    d->tx_psn = (base_psn + total_pkts) & 0xFFFFFFu;
     return 0;
 }
 
@@ -698,21 +775,7 @@ int aqc_roce_send_msg(aqc_roce_ctx_t *d, uint64_t seq, uint32_t tag, const void 
         int rc = aqc_roce_write(d, AQC_MSG_INBOX_DATA_OFF, buf, len);
         if (rc != 0) return rc;
     }
-    {
-        uint32_t cur_psn = d->tx_psn;
-        d->tx_psn = (d->tx_psn + 1u) & 0xFFFFFFu;
-        uint32_t slot = d->tx_tail;
-        uint8_t *frame = d->tx_bufs + (size_t)slot * AQC_BUF_SZ;
-        size_t ulen = roce_build_rc_write_only_v6(
-            frame + 62, d->local_ip6, d->peer_ip6,
-            ROCE_V2_UDP_PORT, d->remote_qpn, cur_psn,
-            d->remote_vaddr + AQC_MSG_INBOX_HDR_OFF, d->remote_rkey,
-            (const uint8_t *)&hdr, (uint32_t)sizeof(hdr), 0
-        );
-        size_t flen = wrap_l2_ipv6_udp(frame, d, ROCE_V2_UDP_PORT, ROCE_V2_UDP_PORT, ulen);
-        aqc_tx_submit_one(d, slot, (uint32_t)flen);
-        return 0;
-    }
+    return aqc_roce_write(d, AQC_MSG_INBOX_HDR_OFF, &hdr, (uint32_t)sizeof(hdr));
 }
 
 int aqc_roce_recv_msg(
@@ -727,7 +790,9 @@ int aqc_roce_recv_msg(
     uint8_t *dst = (uint8_t *)buf;
     uint64_t t0 = now_ns(d);
     uint64_t deadline = (timeout_ms == 0) ? t0 : (t0 + (uint64_t)timeout_ms * 1000000ULL);
-    uint64_t next_poke = (d->keep_l0_ns && timeout_ms > 0) ? (t0 + d->keep_l0_ns) : UINT64_MAX;
+    uint64_t poke_ns = (d->keep_l0_ns > 5000ULL) ? 5000ULL : d->keep_l0_ns;
+    uint64_t first_poke_ns = (poke_ns > 4000ULL) ? 4000ULL : poke_ns;
+    uint64_t next_poke = (poke_ns && timeout_ms > 0) ? (t0 + first_poke_ns) : UINT64_MAX;
     int poked = 0;
 
     int in_msg = 0;
@@ -738,11 +803,11 @@ int aqc_roce_recv_msg(
     aqc_msg_hdr_t hdr = {0};
 
     for (;;) {
-        if (d->keep_l0_ns && timeout_ms > 0 && poked < 4 && !in_msg) {
+        if (poke_ns && timeout_ms > 0 && poked < 200 && !in_msg) {
             uint64_t cur = now_ns(d);
             if (cur >= next_poke) {
                 aqc_w32(d, 0x5A40u + d->q * 4u, 0u);
-                next_poke = cur + d->keep_l0_ns;
+                next_poke = cur + poke_ns;
                 poked++;
             }
         }
@@ -855,7 +920,9 @@ int64_t aqc_roce_recv_stream(
     uint8_t *dst = (uint8_t *)dst_buf;
     uint64_t t0 = now_ns(d);
     uint64_t deadline = (timeout_ms == 0) ? t0 : (t0 + (uint64_t)timeout_ms * 1000000ULL);
-    uint64_t next_poke = (d->keep_l0_ns && timeout_ms > 0) ? (t0 + d->keep_l0_ns) : UINT64_MAX;
+    uint64_t poke_ns = (d->keep_l0_ns > 5000ULL) ? 5000ULL : d->keep_l0_ns;
+    uint64_t first_poke_ns = (poke_ns > 4000ULL) ? 4000ULL : poke_ns;
+    uint64_t next_poke = (poke_ns && timeout_ms > 0) ? (t0 + first_poke_ns) : UINT64_MAX;
     int poked = 0;
 
     int in_stream = 0;
@@ -868,11 +935,11 @@ int64_t aqc_roce_recv_stream(
     aqc_stream_hdr_t hdr = {0};
 
     for (;;) {
-        if (d->keep_l0_ns && timeout_ms > 0 && poked < 4 && !in_stream) {
+        if (poke_ns && timeout_ms > 0 && poked < 200 && !in_stream) {
             uint64_t cur = now_ns(d);
             if (cur >= next_poke) {
                 aqc_w32(d, 0x5A40u + d->q * 4u, 0u);
-                next_poke = cur + d->keep_l0_ns;
+                next_poke = cur + poke_ns;
                 poked++;
             }
         }

@@ -1,0 +1,192 @@
+{
+  "pair": "odin (roceo1 / eno1np0 BCM57416 238.1.169.0) <-> zeus (en0 AQC113 Ring-1)",
+  "zeus_ll_ip6": "fe80::8c:ee81:ea81:c64b",
+  "odin_ll_ip6": "fe80::fed2:e845:8a6c:961d",
+  "roce": {
+    "transport": "roce",
+    "sizes": {
+      "64KiB": {
+        "bytes": 65536,
+        "trials_ms": [
+          0.106,
+          0.097,
+          0.095
+        ],
+        "median_ms": 0.097,
+        "payload_gbps": 5.419,
+        "sha16": "406dd33c52b759d3"
+      },
+      "1.5MiB_taps": {
+        "bytes": 1572864,
+        "trials_ms": [
+          1.479,
+          1.47,
+          1.47
+        ],
+        "median_ms": 1.47,
+        "payload_gbps": 8.558,
+        "sha16": "5be07ccf951cd295"
+      },
+      "22MiB_short500": {
+        "bytes": 23068672,
+        "trials_ms": [
+          20.585,
+          20.582,
+          20.599
+        ],
+        "median_ms": 20.585,
+        "payload_gbps": 8.965,
+        "sha16": "cfe4c682732f56ca"
+      },
+      "32MiB_w3_1373": {
+        "bytes": 33554432,
+        "trials_ms": [
+          29.968,
+          29.934,
+          29.953
+        ],
+        "median_ms": 29.953,
+        "payload_gbps": 8.962,
+        "sha16": "b49e7ef107a6046d"
+      },
+      "64MiB_4k8k": {
+        "bytes": 67108864,
+        "trials_ms": [
+          59.458,
+          59.463,
+          59.457
+        ],
+        "median_ms": 59.458,
+        "payload_gbps": 9.029,
+        "sha16": "971c014cc58bdc26"
+      }
+    },
+    "abi_version": 2,
+    "nonblocking_again_ok": true,
+    "rlxsnap2_2stage": {
+      "taps_bytes": 1572864,
+      "main_bytes": 33554432,
+      "taps_median_ms": 1.683,
+      "main_median_ms": 29.692,
+      "total_median_ms": 31.375,
+      "total_payload_gbps": 8.957
+    },
+    "peer_auto_gid_idx": 3
+  },
+  "tcp": {
+    "transport": "tcp",
+    "sizes": {
+      "64KiB": {
+        "bytes": 65536,
+        "trials_ms": [
+          0.553,
+          0.479,
+          0.456
+        ],
+        "median_ms": 0.479,
+        "payload_gbps": 1.094,
+        "sha16": "406dd33c52b759d3"
+      },
+      "1.5MiB_taps": {
+        "bytes": 1572864,
+        "trials_ms": [
+          1.705,
+          1.623,
+          1.733
+        ],
+        "median_ms": 1.705,
+        "payload_gbps": 7.381,
+        "sha16": "5be07ccf951cd295"
+      },
+      "22MiB_short500": {
+        "bytes": 23068672,
+        "trials_ms": [
+          20.167,
+          20.105,
+          20.183
+        ],
+        "median_ms": 20.167,
+        "payload_gbps": 9.151,
+        "sha16": "cfe4c682732f56ca"
+      },
+      "32MiB_w3_1373": {
+        "bytes": 33554432,
+        "trials_ms": [
+          29.251,
+          29.135,
+          29.157
+        ],
+        "median_ms": 29.157,
+        "payload_gbps": 9.207,
+        "sha16": "b49e7ef107a6046d"
+      },
+      "64MiB_4k8k": {
+        "bytes": 67108864,
+        "trials_ms": [
+          58.091,
+          58.088,
+          58.041
+        ],
+        "median_ms": 58.088,
+        "payload_gbps": 9.242,
+        "sha16": "971c014cc58bdc26"
+      }
+    },
+    "rlxsnap2_2stage": {
+      "taps_bytes": 1572864,
+      "main_bytes": 33554432,
+      "taps_median_ms": 1.654,
+      "main_median_ms": 28.94,
+      "total_median_ms": 30.559,
+      "total_payload_gbps": 9.196
+    }
+  },
+  "post_load_niccli": "NIC State                           : Up\nFirmware Version                    : 238.1.168.0\nRoCE Firmware Version               : 238.1.168.0\nActive Package Version              : 238.1.169.0\nFirmware Reset Counter              : 3\nError Recovery Counter              : 0\nDevice Temperature                  : 73 Celsius\nPHY Temperature                     : 79 Celsius\nOptical Module Temperature          : Not Available\nDevice Health                       : Good",
+  "zeus_en0_ping_loss_pct": 0.0,
+  "rlx_openai_rdma_bench_64mib": {
+    "bytes": 67108864,
+    "checksum_ok": true,
+    "devices_client": [
+      "en0"
+    ],
+    "devices_server": [
+      "roceo1"
+    ],
+    "fallback_count": 0,
+    "iterations_gbps": [
+      6.614,
+      6.591,
+      6.568,
+      6.53,
+      6.533
+    ],
+    "max_gb_s": 0.827,
+    "max_gbps": 6.614,
+    "median_gb_s": 0.821,
+    "median_gbps": 6.568,
+    "median_ms": 81.745,
+    "one_way_64b_est_p50_us": 13.792,
+    "persistent_qp": true,
+    "qp_mode": "aqc-softroce",
+    "qp_setup_ms": 1097.564,
+    "qps_per_dev": 1,
+    "rails": 1,
+    "rtt_64b_p50_us": 27.583,
+    "rtt_64b_p99_us": 36.208,
+    "rtt_64b_before_fix_us": 62.0,
+    "server_median_gbps": 5.797,
+    "timed_iters": 5,
+    "transport": "aqc-softroce",
+    "uc_mode": "aqc_mac_frame",
+    "warmup_iters": 1
+  },
+  "ibv_rc_pingpong_loopback": {
+    "device": "roceo1",
+    "gid_index": 3,
+    "fw_ver": "238.1.168.0",
+    "pkg_ver": "238.1.169.0",
+    "mbit_sec": 4542.59,
+    "usec_per_iter": 14.43,
+    "qplib_errors": 0
+  }
+}

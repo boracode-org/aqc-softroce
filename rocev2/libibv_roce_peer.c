@@ -47,6 +47,9 @@ struct ibv_roce_peer {
     int gid_idx;
     enum ibv_mtu mtu;
     uint32_t local_psn;
+    uint32_t send_in_flight;
+    uint32_t outbox_slot;
+    uint32_t max_inline_data;
     char gid_hex[33];
 };
 
@@ -204,13 +207,24 @@ ibv_roce_peer_t *ibv_peer_open(const char *dev_name, int gid_idx, int mtu_bytes)
         .send_cq = p->cq,
         .recv_cq = p->cq,
         .qp_type = IBV_QPT_RC,
-        .cap = { .max_send_wr = 128, .max_recv_wr = 64, .max_send_sge = 2, .max_recv_sge = 1 },
+        .cap = {
+            .max_send_wr = 128,
+            .max_recv_wr = 64,
+            .max_send_sge = 2,
+            .max_recv_sge = 1,
+            .max_inline_data = 256,
+        },
     };
     p->qp = ibv_create_qp(p->pd, &init);
+    if (!p->qp) {
+        init.cap.max_inline_data = 0;
+        p->qp = ibv_create_qp(p->pd, &init);
+    }
     if (!p->qp) {
         ibv_peer_close(p);
         return NULL;
     }
+    p->max_inline_data = init.cap.max_inline_data;
 
     struct ibv_qp_attr attr = {
         .qp_state = IBV_QPS_INIT,
@@ -310,17 +324,77 @@ int ibv_peer_recv_msg(
     return (int)nbytes;
 }
 
+static int ibv_peer_drain_cq(ibv_roce_peer_t *p, uint32_t target_in_flight, uint64_t timeout_ms) {
+    uint64_t deadline = timeout_ms ? (now_ms() + timeout_ms) : 0ULL;
+    for (;;) {
+        struct ibv_wc wcs[16];
+        int n = ibv_poll_cq(p->cq, 16, wcs);
+        if (n < 0) return AQC_ERR_IO;
+        for (int i = 0; i < n; i++) {
+            if (wcs[i].status != IBV_WC_SUCCESS) {
+                fprintf(stderr, "libibv_roce_peer: send WC error status=%d (%s)\n",
+                        wcs[i].status, ibv_wc_status_str(wcs[i].status));
+                return AQC_ERR_PROTO;
+            }
+            if (p->send_in_flight > 0) p->send_in_flight--;
+        }
+        if (p->send_in_flight <= target_in_flight) return 0;
+        if (timeout_ms == 0) return AQC_ERR_AGAIN;
+        if (now_ms() >= deadline) return AQC_ERR_TIMEOUT;
+    }
+}
+
 int ibv_peer_send_msg(ibv_roce_peer_t *p, uint64_t seq, uint32_t tag, const void *src_buf, uint32_t len) {
     if (!p) return AQC_ERR_PARAM;
-    if (len + sizeof(aqc_msg_hdr_t) > (AQC_MSG_MR_BYTES - AQC_MSG_OUTBOX_OFF)) return AQC_ERR_PARAM;
-    uint8_t *out = p->buf + AQC_MSG_OUTBOX_OFF;
+    uint32_t total = (uint32_t)sizeof(aqc_msg_hdr_t) + len;
+    if (total > (AQC_MSG_MR_BYTES - AQC_MSG_OUTBOX_OFF)) return AQC_ERR_PARAM;
+
     aqc_msg_hdr_t hdr = { .seq = seq, .nbytes = len, .tag = tag };
+
+    // Oversized message (> 2 MiB slot): drain outbox, send at offset 0, wait for completion.
+    if (total > AQC_STREAM_SLOT_BYTES) {
+        int drc = ibv_peer_drain_cq(p, 0, 5000ULL);
+        if (drc != 0) return drc;
+        uint8_t *out = p->buf + AQC_MSG_OUTBOX_OFF;
+        memcpy(out, &hdr, sizeof(hdr));
+        if (len > 0) memcpy(out + sizeof(hdr), src_buf, len);
+        struct ibv_sge sge = {
+            .addr = (uint64_t)(uintptr_t)out,
+            .length = total,
+            .lkey = p->mr->lkey,
+        };
+        struct ibv_send_wr wr = {
+            .wr_id = seq,
+            .sg_list = &sge,
+            .num_sge = 1,
+            .opcode = IBV_WR_SEND,
+            .send_flags = IBV_SEND_SIGNALED,
+        };
+        struct ibv_send_wr *bad = NULL;
+        if (ibv_post_send(p->qp, &wr, &bad) != 0) return AQC_ERR_IO;
+        p->send_in_flight++;
+        return ibv_peer_drain_cq(p, 0, 5000ULL);
+    }
+
+    // Normal message (<= 2 MiB): async 8-slot ring + IBV_SEND_INLINE when eligible.
+    if (p->send_in_flight >= AQC_STREAM_SLOTS - 1u) {
+        int drc = ibv_peer_drain_cq(p, AQC_STREAM_SLOTS - 2u, 5000ULL);
+        if (drc != 0) return drc;
+    } else {
+        (void)ibv_peer_drain_cq(p, AQC_STREAM_SLOTS - 1u, 0ULL);
+    }
+
+    uint32_t slot = p->outbox_slot & (AQC_STREAM_SLOTS - 1u);
+    uint8_t *out = p->buf + AQC_MSG_OUTBOX_OFF + (uint64_t)slot * AQC_STREAM_SLOT_BYTES;
     memcpy(out, &hdr, sizeof(hdr));
     if (len > 0) memcpy(out + sizeof(hdr), src_buf, len);
 
+    unsigned int flags = IBV_SEND_SIGNALED;
+    if (total <= p->max_inline_data) flags |= IBV_SEND_INLINE;
+
     struct ibv_sge sge = {
         .addr = (uint64_t)(uintptr_t)out,
-        .length = (uint32_t)(sizeof(hdr) + len),
+        .length = total,
         .lkey = p->mr->lkey,
     };
     struct ibv_send_wr wr = {
@@ -328,26 +402,14 @@ int ibv_peer_send_msg(ibv_roce_peer_t *p, uint64_t seq, uint32_t tag, const void
         .sg_list = &sge,
         .num_sge = 1,
         .opcode = IBV_WR_SEND,
-        .send_flags = IBV_SEND_SIGNALED,
+        .send_flags = flags,
     };
     struct ibv_send_wr *bad = NULL;
     if (ibv_post_send(p->qp, &wr, &bad) != 0) return AQC_ERR_IO;
-
-    struct ibv_wc wc;
-    uint64_t deadline = now_ms() + 5000ULL;
-    for (;;) {
-        int n = ibv_poll_cq(p->cq, 1, &wc);
-        if (n < 0) return AQC_ERR_IO;
-        if (n > 0) {
-            if (wc.status != IBV_WC_SUCCESS) {
-                fprintf(stderr, "libibv_roce_peer: send WC error status=%d (%s)\n",
-                        wc.status, ibv_wc_status_str(wc.status));
-                return AQC_ERR_PROTO;
-            }
-            return 0;
-        }
-        if (now_ms() >= deadline) return AQC_ERR_TIMEOUT;
-    }
+    p->send_in_flight++;
+    p->outbox_slot = (p->outbox_slot + 1u) & (AQC_STREAM_SLOTS - 1u);
+    (void)ibv_peer_drain_cq(p, 0, 0ULL);
+    return 0;
 }
 
 int ibv_peer_send_stream(
@@ -358,6 +420,10 @@ int ibv_peer_send_stream(
     uint64_t total_len
 ) {
     if (!p || (!src_buf && total_len > 0)) return AQC_ERR_PARAM;
+    if (p->send_in_flight > 0) {
+        int drc = ibv_peer_drain_cq(p, 0, 5000ULL);
+        if (drc != 0) return drc;
+    }
     const uint8_t *src = (const uint8_t *)src_buf;
     const uint32_t max_in_flight = 4u; // <= AQC_STREAM_SLOTS (8) so slots never alias in flight
     uint64_t sent_bytes = 0;
@@ -471,6 +537,7 @@ int ibv_peer_send_stream(
 
 void ibv_peer_close(ibv_roce_peer_t *p) {
     if (!p) return;
+    if (p->cq && p->send_in_flight > 0) (void)ibv_peer_drain_cq(p, 0, 500ULL);
     if (p->qp) ibv_destroy_qp(p->qp);
     if (p->mr) ibv_dereg_mr(p->mr);
     if (p->cq) ibv_destroy_cq(p->cq);

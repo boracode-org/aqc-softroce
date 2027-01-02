@@ -13,7 +13,10 @@ Clean-room poll-mode RoCEv2 RC transport for Apple Silicon built-in 10GbE (`AQC1
 - `rocev2/zeus_softroce_bpf.c`, `rocev2/zeus_softroce_v4.c`, `rocev2/zeus_softroce_udp.c`, `rocev2/z840_rc_responder.c` — Non-bypass `/dev/bpf`, `SOCK_RAW`, and `SOCK_DGRAM` baselines plus Linux hardware `libibverbs` RC responder.
 - `rocev2/bench_tp_sync_10g.py`, `rocev2/tp_sync_worker.py` — Apples-to-apples 10G bidirectional activation-tensor sync benchmark (`64 B`, `5,120 B`, `16,384 B`).
 - `rocev2/bench_stream_10g.py`, `rocev2/stream_bench_worker.py` — Apples-to-apples 10G bulk streaming benchmark (`64 KiB` to `64 MiB`).
+- `rocev2/bench_roceo1_10g.py` — Odin onboard Broadcom BCM57416 (`roceo1` / `eno1np0`, fw `238.1.169.0`) ↔ Zeus Ring-1 (`en0`) 10G ABI v2 stream & TCP benchmark plus thermal telemetry receipt writer.
 - `rocev2/split_qwen_infer.py`, `rocev2/disagg_prefill.py`, `rocev2/disagg_hybrid_prefill.py`, `rocev2/specdec_worker.py` (and `run_*.py`) — Cross-vendor distributed LLM benchmarks (Metal MLX ↔ CUDA MLX / PyTorch, including hybrid GatedDeltaNet + Full-Attention ABI v2 streaming disaggregated prefill).
+- `rocev2/bench_rlx_vs_llamacpp_qwen4.py` — Apples-to-apples `Qwen4-35B-A3B-UD-IQ4_XS` (`30 GiB`) + `dflash2` benchmark comparing `llama.cpp` (`llama-server` Metal) vs homegrown `RLX` (`rlx-openai` single-node AR, local DFlash2, Odin R9700 → Zeus M2 Ultra disaggregated prefill over `aqc-softroce` & 10GbE TCP, and remote DFlash2 over `aqc-softroce`).
+- `rocev2/download_broadcom_fw.mjs` — Headless Chrome CDP helper to download public Shareable-License Broadcom NetXtreme-E firmware packages (`docs.broadcom.com`) without bypassing logins or CAPTCHAs.
 - `bench/udp_lat.c`, `bench/run_step1.py` — Symmetric UDP/4791 RTT baseline.
 - `docs/INFERENCE_TRANSPORT_INTEGRATION.md` — Drop-in C ABI v2 & Python integration guide.
 - `receipts/` — Captured JSON benchmark receipts.

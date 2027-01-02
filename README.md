@@ -56,6 +56,40 @@ Even with the RTX 4090 host's Mellanox port currently linked at 1G (`AutoNego` o
 - **Distributed SpecDec (`Qwen3-1.7B` BF16 target on Zeus ↔ `Qwen3-1.7B-4bit` drafter on Odin, `K=6`):**
   - Ring-1 SoftRoCE cut per-round wire latency **`3.7x`** vs TCP (`140.0 µs` vs `524.3 µs`), but drafting a 1.7B target (`8.0 ms/tok`) with a 1.7B-4bit `mlx-cuda` drafter (`5.45 ms/tok`) gives `t_draft / t_target = 0.68` — below SpecDec break-even (`77.3 tok/s` vs `124.9 tok/s` single-node). Real SpecDec single-node uplift requires a large pure-attention target paired with a native CUDA-graph drafter (`t_draft / t_target < 0.15`).
 
+### 5. Unlocked Onboard 10G Broadcom `BCM957416N4160C` (`roceo1`, fw `238.1.169.0`) & RTT Fixes
+
+Odin's onboard 10GBASE-T Broadcom `BCM57416` (`eno1np0` / `roceo1`, `14e4:16d8`, `BCM957416N4160C`) shipped with 2021 firmware (`221.0.113.0`) that rejected `bnxt_re` `ibv_reg_mr` with `QPLIB: cmdq[0xe]=0xf status 0x3` on Linux `6.17`. After saving a full NVM rollback backup and stepping through Broadcom's public Shareable-License packages **`221.0.113.0 → 228.1.111.0 → 238.1.169.0`** (`fw.roce 238.1.168.0`), `ibv_rc_pingpong -d roceo1 -g 3` passed at **`4,542.59 Mbit/s` (`14.43 µs/iter`, `0` `QPLIB` errors)** and passive thermals stayed steady at **`71–73 °C` MAC / `77–79 °C` PHY (`Device Health: Good`)**.
+
+Three transport fixes landed in `libaqc_roce.c` and `libibv_roce_peer.c` to make Broadcom `bnxt_re` and `rlx-openai` run cleanly over a stock flow-control-none 10G switch:
+
+1. **TX Go-Back-N PSN/RNR NAK recovery + AIMD (`libaqc_roce.c`):** `aqc_roce_write` previously returned `AQC_ERR_PROTO` on the first `0x60` PSN NAK from `bnxt_re`. It now rewinds to the NAKed PSN, throttles the window down to a floor of 16, and recovers back up to 96 on clean ACKs.
+2. **ASPM L1 `keep_l0_ns` clamp (`libaqc_roce.c`):** Default `keep_l0_ns=9000` let the first poke fire past Apple Silicon's `~9 µs` PCIe ASPM L1 idle cliff in `recv_msg`/`recv_stream`. Clamping to `5000 ns` (`4000 ns` first poke, cap `200`) eliminated the `+40 µs` step.
+3. **`IBV_SEND_INLINE` + async 8-slot outbox (`libibv_roce_peer.c`):** Eliminated blocking `ibv_poll_cq` waits for the peer's RC ACK inside `ibv_peer_send_msg` and added `IBV_SEND_INLINE` (`256 B` cap with graceful fallback to `0`).
+
+Measured live between **Odin `roceo1` (`238.1.169.0`) ↔ Zeus `en0` (AQC113 Ring 1)** ([`docs/roceo1_10g_rocev2_receipt.json`](docs/roceo1_10g_rocev2_receipt.json), `0.0%` `zeus en0` loss, exact SHA-256 parity):
+
+| Metric | Before RTT Fix | After Fix (RoCEv2 `roceo1`) | 10G `TCP_NODELAY` | Notes |
+|---|---:|---:|---:|---|
+| `rlx-openai` 64 B RTT (`p50 / p99`) | `62.0 / 64.9 µs` | **`27.58 / 36.21 µs`** (`13.79 µs` 1-way) | — | **`2.25x` lower** RTT, zero Rust rebuild |
+| `rlx-openai` `64 MiB` RDMA bench (`en0 → roceo1`) | `6.526 Gbit/s` | **`6.568 Gbit/s`** (`6.614` max) | — | `checksum_ok=true`, `fallback_count=0`, `5.797 Gbit/s` reverse |
+| `64 KiB` bulk stream (`bench_roceo1_10g.py`) | `0.118 ms` (`4.46 Gbit/s`) | **`0.097 ms` (`5.419 Gbit/s`)** | `0.479 ms` (`1.094 Gbit/s`) | **`4.94x` faster** than 10G TCP |
+| `1.5 MiB` `taps_preseed` stream | `1.465 ms` | **`1.470 ms` (`8.558 Gbit/s`)** | `1.705 ms` (`7.381 Gbit/s`) | **`1.16x` faster** |
+| `64 MiB` / 2-stage `RLXSNAP2` stream | — | **`59.46 ms` (`9.029 Gbit/s`) / `31.38 ms` (`8.957 Gbit/s`)** | `58.09 ms` (`9.242 Gbit/s`) | `99.3%` of MTU-1024 RoCE ceiling |
+
+### 6. Homegrown `RLX` vs `llama.cpp` on `Qwen4-35B-A3B-UD-IQ4_XS` (`30 GiB`) + `dflash2` (`754 MiB`)
+
+Benchmarked across `p=1024 / 1536 / 3072` (`834 / 1,214 / 2,357` actual prompt tokens, 64 greedy tokens, 3 warm trials per cell, `--cap 4096 --qsa-long-ctx --prefill-chunk 128`, [`docs/rlx_vs_llamacpp_qwen4_receipt.json`](docs/rlx_vs_llamacpp_qwen4_receipt.json)):
+
+| Engine / Mode | `p=834` Decode (TTFT) | `p=1214` Decode (TTFT) | `p=2357` Decode (TTFT) | Greedy SHA-256 Parity |
+|---|---:|---:|---:|---|
+| `llama.cpp` (`llama-server` b12649 & b12898 `a3f7cb2b9`) | *fails to load* | *fails to load* | *fails to load* | `unknown pre-tokenizer type: 'qwen4'` |
+| `RLX` single-node AR (Zeus M2 Ultra Metal) | `34.79 tok/s` (`3.73 s`) | `34.00 tok/s` (`5.35 s`) | `32.12 tok/s` (`10.36 s`) | ref (`5b4c2a31`, `5d5470f8`, `aa216565`) |
+| `RLX` local DFlash2 (Zeus M2 Ultra Metal) | `40.69 tok/s` (`3.80 s`) | `38.34 tok/s` (`5.30 s`) | `40.11 tok/s` (`10.22 s`) | **3/3 exact match** (`+13%` to `+25%` vs AR) |
+| **`RLX` remote DFlash2 (Odin R9700 drafter ↔ Zeus M2 Ultra, 10G `roceo1` `aqc-softroce`)** | **`56.02 tok/s`** (`3.81 s`) | **`55.12 tok/s`** (`5.32 s`) | **`53.49 tok/s`** (`10.30 s`) | **3/3 exact match** (**`+61%` to `+67%` vs AR**, **`+33%` to `+44%` vs local DFlash2**) |
+
+- `rlx-openai` profiler logged **`6.45–6.93 Gbit/s`** effective end-to-end tap transfers over 10G `roceo1` (`18.37 MB` in `21.24 ms`, `26.15 MB` in `30.18 ms`, `43.23 MB` in `53.64 ms`).
+- **Disaggregated P/D note:** `pd_aqc` / `pd_tcp` on `qwen4exp --prefill-only` currently fail session export in `rlx-openai` (`push.rs:1789`: `no active or parked session snapshot available to export`), recorded verbatim in the receipt.
+
 ---
 
 ## How It Works
