@@ -211,30 +211,39 @@ def run_odin_prefill(args: argparse.Namespace) -> None:
                 [cache.layers[i].recurrent_states[0].squeeze(0).transpose(-1, -2) for i in lin_idx],
                 dim=0,
             ).to(torch.bfloat16).contiguous()  # [L_l, 32, 128, 128]
+            # Pack all 6 tensors into ONE contiguous uint8 buffer on GPU -> single PCIe DMA transfer!
+            flat_gpu = torch.cat([
+                k_s_f16.view(torch.uint8).reshape(-1),
+                v_s_f16.view(torch.uint8).reshape(-1),
+                k_q.view(torch.uint8).reshape(-1),
+                v_q.view(torch.uint8).reshape(-1),
+                convs.view(torch.uint8).reshape(-1),
+                recs.view(torch.uint8).reshape(-1),
+            ])
             torch.cuda.synchronize()
             t_gpu = time.perf_counter()
 
-            # Copy packed tensors to CPU
-            k_q_b = k_q.cpu().numpy().view(np.uint8).tobytes()
-            v_q_b = v_q.cpu().numpy().view(np.uint8).tobytes()
-            ks_b = k_s_f16.cpu().numpy().view(np.uint8).tobytes()
-            vs_b = v_s_f16.cpu().numpy().view(np.uint8).tobytes()
-            conv_b = convs.view(torch.uint16).cpu().numpy().tobytes()
-            rec_b = recs.view(torch.uint16).cpu().numpy().tobytes()
+            # Header: magic(4), first_tok(I), plen(I), n_full(I), n_lin(I),
+            #         k_heads(I), head_dim(I), conv_dim(I), gdn_heads(I), gdn_dim(I),
+            #         prefill_ms(d), pack_ms(d)
+            _, k_heads, _, head_dim = ks.shape
+            conv_dim = convs.shape[-1]
+            gdn_heads = recs.shape[1]
+            gdn_dim = recs.shape[2]
+            hdr_sz = struct.calcsize("<4sIIIIIIIIIIdd")
+            body_n = flat_gpu.numel()
+            off = hdr_sz + body_n
+            # Single direct DMA into pre-allocated staging buffer (zero extra copies!)
+            dst_t = torch.frombuffer(staging, dtype=torch.uint8, count=body_n, offset=hdr_sz)
+            dst_t.copy_(flat_gpu, non_blocking=False)
 
         t_pack = time.perf_counter()
         prefill_ms = (t_gpu - t0) * 1000.0
         pack_ms = (t_pack - t_gpu) * 1000.0
-
-        # Header: magic(4), first_tok(I), plen(I), n_full(I), n_lin(I),
-        #         k_heads(I), head_dim(I), conv_dim(I), gdn_heads(I), gdn_dim(I),
-        #         prefill_ms(d), pack_ms(d)
-        _, k_heads, _, head_dim = ks.shape
-        conv_dim = convs.shape[-1]
-        gdn_heads = recs.shape[1]
-        gdn_dim = recs.shape[2]
-        hdr = struct.pack(
+        struct.pack_into(
             "<4sIIIIIIIIIIdd",
+            staging,
+            0,
             b"HYB1",
             first_tok,
             plen,
@@ -249,12 +258,6 @@ def run_odin_prefill(args: argparse.Namespace) -> None:
             prefill_ms,
             pack_ms,
         )
-        # Pack directly into staging bytearray (single contiguous buffer)
-        off = 0
-        for part in (hdr, ks_b, vs_b, k_q_b, v_q_b, conv_b, rec_b):
-            npart = len(part)
-            staging[off : off + npart] = part
-            off += npart
 
         tx0 = time.perf_counter()
         if peer is not None:
