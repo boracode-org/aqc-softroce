@@ -45,13 +45,16 @@ Real 32-layer **`Qwen3.5-4B-4bit`** split 16 layers on Apple M2 Ultra (Metal MLX
 
 Even with the RTX 4090 host's Mellanox port currently linked at 1G (`AutoNego` on a 25G passive DAC), Ring-1 SoftRoCE delivered **1.98x higher decode throughput** (`86.50` vs `43.70 tok/s`) and **4.5x lower wire latency** than 10G TCP across the same switch. Note: for a 4B model that already fits on a single M2 Ultra, single-node decode (`122.29 tok/s`) remains faster than batch=1 sequential pipeline parallelism because one GPU idles while the other runs.
 
-### 4. Disaggregated Prefill & Distributed SpecDec (Honest Uplift Envelope)
+### 4. Hybrid & Dense Disaggregated Prefill + Distributed SpecDec (Honest Uplift Envelope)
 
-- **Disaggregated Prefill (`Qwen3-1.7B` BF16, Odin RTX 4090 CUDA Flash SDPA → Zeus M2 Ultra Metal MLX decode, `n=4096`, `32/32` exact tokens):**
-  - Over 10G (`int8` per-head KV quantization, `9.17 Gbit/s`): **`1.29x` TTFT uplift over single-node Zeus** (`939.8 ms` vs `1,216.1 ms`; `n=1024`: `399.7 ms` vs `483.3 ms` = `1.21x`; `n=2048`: `486.0 ms` vs `574.8 ms` = `1.18x`).
-  - Over Odin's currently unpinned 1G Mellanox port (`0.88 Gbit/s`), bulk KV transfer is 1G-bandwidth-bound (`2,166 ms` at `n=4096`); once Odin's 10G RDMA port is active (`8.963 Gbit/s` measured on Ring-1 SoftRoCE), the full 10G disaggregated prefill uplift runs directly over RoCEv2.
+- **Hybrid GatedDeltaNet + Full-Attention Disaggregated Prefill (`Qwen3.5-4B` BF16, `8.8 GiB`, 24 GDN + 8 Full-Attention layers, Odin RTX 4090 PyTorch CUDA → Zeus M2 Ultra Metal MLX decode, `n = 1024..8192`):**
+  - Packs all 24 GDN states (`conv_state` + transposed `recurrent_state` in `bf16`, constant `25.1 MiB` at any prompt length) + 8 per-head `int8` full-attention KV layers into one contiguous GPU buffer and streams the entire `43–161 MiB` snapshot in a single ABI v2 `ibv_peer_send_stream` → `aqc_roce_recv_stream` call:
+  - **Over real hardware RoCEv2 ABI v2 (even with Odin's Mellanox port capped at 1G AutoNego, `0.908 Gbit/s` = 99.8% of 1G RoCE ceiling):** **`2.64x` TTFT speedup over single-node M2 Ultra** at `n=8192` (`2,328.4 ms` vs `6,152.2 ms`, **`32/32` exact tokens**), `2.12x` at `n=4096` (`1,340.1 ms` vs `2,842.1 ms`), `1.84x` at `n=2048` (`755.4 ms` vs `1,392.2 ms`, `32/32` exact), `1.27x` at `n=1024` (`557.4 ms` vs `706.8 ms`, `32/32` exact).
+  - **Over 10GbE (`eno1np0` `9.16–9.18 Gbit/s`, matching Ring-1 SoftRoCE ABI v2's `9.003 Gbit/s` 10GbE ceiling):** **`6.07x` TTFT speedup over single-node M2 Ultra** at `n=8192` (`1,013.5 ms` vs `6,152.2 ms`, `wire = 140.2 ms`, `pack = 50.8 ms`, `load = 28.6 ms`, **`32/32` exact tokens**), `4.87x` at `n=4096` (`583.8 ms` vs `2,842.1 ms`), and `5.11x` at `n=2048` (`272.7 ms` vs `1,392.2 ms`, `32/32` exact).
+- **Dense Transformer Disaggregated Prefill (`Qwen3-1.7B` BF16, `n=4096`, `32/32` exact tokens):**
+  - Over 10GbE (`int8` per-head KV quantization, `9.17 Gbit/s`): **`1.29x` TTFT uplift over single-node Zeus** (`939.8 ms` vs `1,216.1 ms`; `1.21x` at `n=1024`; `1.18x` at `n=2048`).
 - **Distributed SpecDec (`Qwen3-1.7B` BF16 target on Zeus ↔ `Qwen3-1.7B-4bit` drafter on Odin, `K=6`):**
-  - Ring-1 SoftRoCE cut per-round wire latency **`3.7x`** vs TCP (`140.0 µs` vs `524.3 µs`), but drafting a 1.7B target (`8.0 ms/tok`) with a 1.7B-4bit `mlx-cuda` drafter (`5.45 ms/tok`) gives `t_draft / t_target = 0.68` — below SpecDec break-even (`77.3 tok/s` vs `124.9 tok/s` single-node). Real SpecDec single-node uplift requires a large target (e.g. 27B–35B on 192 GB unified memory) paired with a 5–10x faster drafter.
+  - Ring-1 SoftRoCE cut per-round wire latency **`3.7x`** vs TCP (`140.0 µs` vs `524.3 µs`), but drafting a 1.7B target (`8.0 ms/tok`) with a 1.7B-4bit `mlx-cuda` drafter (`5.45 ms/tok`) gives `t_draft / t_target = 0.68` — below SpecDec break-even (`77.3 tok/s` vs `124.9 tok/s` single-node). Real SpecDec single-node uplift requires a large pure-attention target paired with a native CUDA-graph drafter (`t_draft / t_target < 0.15`).
 
 ---
 
